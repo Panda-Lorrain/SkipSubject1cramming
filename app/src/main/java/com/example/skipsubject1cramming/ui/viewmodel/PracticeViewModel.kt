@@ -1,0 +1,99 @@
+package com.example.skipsubject1cramming.ui.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import com.example.skipsubject1cramming.data.QuestionLoader
+import com.example.skipsubject1cramming.data.model.Question
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+enum class PracticeMode {
+    SEQUENTIAL, RANDOM
+}
+
+data class PracticeState(
+    val questions: List<Question> = emptyList(),
+    val currentIndex: Int = 0,
+    val selectedAnswer: String? = null,
+    val isAnswered: Boolean = false,
+    val correctCount: Int = 0,
+    val wrongCount: Int = 0,
+    val isLoading: Boolean = true,
+)
+
+class PracticeViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val _state = MutableStateFlow(PracticeState())
+    val state: StateFlow<PracticeState> = _state.asStateFlow()
+
+    fun startPractice(mode: PracticeMode, count: Int = 50) {
+        val context = getApplication<Application>()
+        val questions = when (mode) {
+            PracticeMode.SEQUENTIAL -> QuestionLoader.load(context).take(count)
+            PracticeMode.RANDOM -> QuestionLoader.getRandomQuestions(context, count)
+        }
+        _state.value = PracticeState(
+            questions = questions,
+            isLoading = false,
+        )
+    }
+
+    fun startAllSequential() {
+        val context = getApplication<Application>()
+        _state.value = PracticeState(
+            questions = QuestionLoader.load(context),
+            isLoading = false,
+        )
+    }
+
+    val currentQuestion: Question?
+        get() = _state.value.questions.getOrNull(_state.value.currentIndex)
+
+    val totalQuestions: Int
+        get() = _state.value.questions.size
+
+    fun selectAnswer(answer: String) {
+        val s = _state.value
+        if (s.isAnswered) return
+
+        val question = currentQuestion ?: return
+        val isCorrect = answer == question.answer
+
+        _state.value = s.copy(
+            selectedAnswer = answer,
+            isAnswered = true,
+            correctCount = if (isCorrect) s.correctCount + 1 else s.correctCount,
+            wrongCount = if (!isCorrect) s.wrongCount + 1 else s.wrongCount,
+        )
+    }
+
+    fun nextQuestion() {
+        val s = _state.value
+        if (s.currentIndex < s.questions.size - 1) {
+            _state.value = s.copy(
+                currentIndex = s.currentIndex + 1,
+                selectedAnswer = null,
+                isAnswered = false,
+            )
+        }
+    }
+
+    fun prevQuestion() {
+        val s = _state.value
+        if (s.currentIndex > 0) {
+            _state.value = s.copy(
+                currentIndex = s.currentIndex - 1,
+                selectedAnswer = null,
+                isAnswered = false,
+            )
+        }
+    }
+
+    val isLastQuestion: Boolean
+        get() = _state.value.currentIndex >= _state.value.questions.size - 1
+
+    val progress: Float
+        get() = if (_state.value.questions.isEmpty()) 0f
+        else (_state.value.currentIndex + 1).toFloat() / _state.value.questions.size
+}

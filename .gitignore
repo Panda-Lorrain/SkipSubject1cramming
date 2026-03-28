@@ -18,3 +18,10 @@ bin/
 out/
 .navigation/
 *.log
+
+# 题库原始数据（太大不提交）
+q.json
+subject1_questions.json
+subject4_questions.json
+*.txt
+*.py
