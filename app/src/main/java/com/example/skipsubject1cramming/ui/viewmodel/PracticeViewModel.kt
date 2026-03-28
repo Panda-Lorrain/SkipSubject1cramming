@@ -24,6 +24,7 @@ data class PracticeState(
     val correctCount: Int = 0,
     val wrongCount: Int = 0,
     val isLoading: Boolean = true,
+    val error: String? = null,
 )
 
 class PracticeViewModel(app: Application) : AndroidViewModel(app) {
@@ -46,7 +47,10 @@ class PracticeViewModel(app: Application) : AndroidViewModel(app) {
                 )
             } catch (e: Exception) {
                 Log.e("PracticeVM", "Failed to load questions", e)
-                _state.value = _state.value.copy(isLoading = false)
+                _state.value = PracticeState(
+                    isLoading = false,
+                    error = e.message ?: "加载失败",
+                )
             }
         }
     }
@@ -63,7 +67,10 @@ class PracticeViewModel(app: Application) : AndroidViewModel(app) {
                 )
             } catch (e: Exception) {
                 Log.e("PracticeVM", "Failed to load questions", e)
-                _state.value = _state.value.copy(isLoading = false)
+                _state.value = PracticeState(
+                    isLoading = false,
+                    error = e.message ?: "加载失败",
+                )
             }
         }
     }

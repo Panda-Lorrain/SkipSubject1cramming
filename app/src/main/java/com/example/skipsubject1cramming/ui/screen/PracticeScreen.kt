@@ -71,7 +71,7 @@ fun PracticeScreen(
         }
     }
 
-    val question = viewModel.currentQuestion
+    val question = state.questions.getOrNull(state.currentIndex)
 
     Scaffold(
         containerColor = Color(0xFF0F172A),
@@ -99,7 +99,7 @@ fun PracticeScreen(
                         modifier = Modifier.padding(end = 16.dp),
                     ) {
                         Text(
-                            text = "${state.currentIndex + 1}/${viewModel.totalQuestions}",
+                            text = "${state.currentIndex + 1}/${state.questions.size}",
                             color = Color.White.copy(alpha = 0.6f),
                             fontSize = 13.sp,
                         )
@@ -111,6 +111,18 @@ fun PracticeScreen(
             )
         },
     ) { innerPadding ->
+        if (state.error != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(state.error!!, color = WrongRed)
+            }
+            return@Scaffold
+        }
+
         if (question == null) {
             Box(
                 modifier = Modifier
@@ -131,7 +143,8 @@ fun PracticeScreen(
         ) {
             // 进度条
             LinearProgressIndicator(
-                progress = viewModel.progress,
+                progress = if (state.questions.isEmpty()) 0f
+                    else (state.currentIndex + 1).toFloat() / state.questions.size,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(4.dp))
@@ -331,17 +344,17 @@ fun PracticeScreen(
                                 if (state.isAnswered) Accent
                                 else Color.White.copy(alpha = 0.1f)
                             )
-                            .clickable(enabled = state.isAnswered && !viewModel.isLastQuestion) {
+                            .clickable(enabled = state.isAnswered && state.currentIndex < state.questions.size - 1) {
                                 viewModel.nextQuestion()
                             }
                             .padding(horizontal = 16.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = if (viewModel.isLastQuestion && state.isAnswered) "已完成"
+                            text = if (state.currentIndex >= state.questions.size - 1 && state.isAnswered) "已完成"
                             else "下一题",
-                            color = if (state.isAnswered && !viewModel.isLastQuestion) Color(0xFF0F172A)
-                            else if (viewModel.isLastQuestion && state.isAnswered) Color(0xFF0F172A)
+                            color = if (state.isAnswered && state.currentIndex < state.questions.size - 1) Color(0xFF0F172A)
+                            else if (state.currentIndex >= state.questions.size - 1 && state.isAnswered) Color(0xFF0F172A)
                             else Color.White.copy(alpha = 0.3f),
                             fontWeight = FontWeight.Medium,
                             fontSize = 14.sp,

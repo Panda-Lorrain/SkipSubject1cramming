@@ -9,7 +9,10 @@ object QuestionLoader {
 
     private var cachedQuestions: List<Question>? = null
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true  // null values for non-null fields → use defaults
+    }
 
     fun load(context: Context): List<Question> {
         cachedQuestions?.let { return it }
@@ -18,12 +21,14 @@ object QuestionLoader {
             val text = context.assets.open("questions.json")
                 .bufferedReader()
                 .use { it.readText() }
+            Log.d("QuestionLoader", "JSON size: ${text.length} chars")
             val questions = json.decodeFromString<List<Question>>(text)
+            Log.d("QuestionLoader", "Parsed ${questions.size} questions")
             cachedQuestions = questions
             questions
         } catch (e: Exception) {
             Log.e("QuestionLoader", "Failed to load questions", e)
-            emptyList()  // Don't cache empty list - allow retry
+            throw e  // Let caller handle the error
         }
     }
 
