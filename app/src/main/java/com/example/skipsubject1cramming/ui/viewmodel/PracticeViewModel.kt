@@ -1,6 +1,7 @@
 package com.example.skipsubject1cramming.ui.viewmodel
 
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.skipsubject1cramming.data.QuestionLoader
@@ -33,24 +34,37 @@ class PracticeViewModel(app: Application) : AndroidViewModel(app) {
     fun startPractice(mode: PracticeMode, count: Int = 50) {
         val context = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
-            val questions = when (mode) {
-                PracticeMode.SEQUENTIAL -> QuestionLoader.load(context).take(count)
-                PracticeMode.RANDOM -> QuestionLoader.getRandomQuestions(context, count)
+            try {
+                val questions = when (mode) {
+                    PracticeMode.SEQUENTIAL -> QuestionLoader.load(context).take(count)
+                    PracticeMode.RANDOM -> QuestionLoader.getRandomQuestions(context, count)
+                }
+                Log.d("PracticeVM", "Loaded ${questions.size} questions")
+                _state.value = PracticeState(
+                    questions = questions,
+                    isLoading = false,
+                )
+            } catch (e: Exception) {
+                Log.e("PracticeVM", "Failed to load questions", e)
+                _state.value = _state.value.copy(isLoading = false)
             }
-            _state.value = PracticeState(
-                questions = questions,
-                isLoading = false,
-            )
         }
     }
 
     fun startAllSequential() {
         val context = getApplication<Application>()
         viewModelScope.launch(Dispatchers.IO) {
-            _state.value = PracticeState(
-                questions = QuestionLoader.load(context),
-                isLoading = false,
-            )
+            try {
+                val questions = QuestionLoader.load(context)
+                Log.d("PracticeVM", "Loaded ${questions.size} questions (all)")
+                _state.value = PracticeState(
+                    questions = questions,
+                    isLoading = false,
+                )
+            } catch (e: Exception) {
+                Log.e("PracticeVM", "Failed to load questions", e)
+                _state.value = _state.value.copy(isLoading = false)
+            }
         }
     }
 

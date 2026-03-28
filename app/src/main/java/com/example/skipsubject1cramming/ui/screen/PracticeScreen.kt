@@ -64,12 +64,10 @@ fun PracticeScreen(
     val state by viewModel.state.collectAsState()
 
     // 加载题目（LaunchedEffect 避免重组时反复触发）
-    LaunchedEffect(Unit) {
-        if (state.isLoading) {
-            when (mode) {
-                PracticeMode.SEQUENTIAL -> viewModel.startAllSequential()
-                PracticeMode.RANDOM -> viewModel.startPractice(mode, 50)
-            }
+    LaunchedEffect(mode) {
+        when (mode) {
+            PracticeMode.SEQUENTIAL -> viewModel.startAllSequential()
+            PracticeMode.RANDOM -> viewModel.startPractice(mode, 50)
         }
     }
 
