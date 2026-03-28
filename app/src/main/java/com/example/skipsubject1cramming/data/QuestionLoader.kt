@@ -16,11 +16,15 @@ object QuestionLoader {
                 .bufferedReader()
                 .use { it.readText() }
         } catch (e: Exception) {
-            emptyList()
+            null
         }
 
-        val questions = Json { ignoreUnknownKeys = true }
-            .decodeFromString<List<Question>>(json)
+        val questions = if (json != null) {
+            Json { ignoreUnknownKeys = true }
+                .decodeFromString<List<Question>>(json)
+        } else {
+            emptyList()
+        }
 
         cachedQuestions = questions
         return questions

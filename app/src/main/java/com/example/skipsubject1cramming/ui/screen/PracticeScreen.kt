@@ -21,20 +21,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -47,13 +46,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.skipsubject1cramming.data.model.Question
+import com.example.skipsubject1cramming.data.model.displayType
 import com.example.skipsubject1cramming.ui.theme.Accent
+import androidx.compose.material3.ExperimentalMaterial3Api
 import com.example.skipsubject1cramming.ui.theme.CorrectGreen
 import com.example.skipsubject1cramming.ui.theme.WrongRed
 import com.example.skipsubject1cramming.ui.viewmodel.PracticeMode
 import com.example.skipsubject1cramming.ui.viewmodel.PracticeViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PracticeScreen(
     mode: PracticeMode,
@@ -62,11 +63,13 @@ fun PracticeScreen(
 ) {
     val state by viewModel.state.collectAsState()
 
-    // 加载题目
-    if (state.isLoading) {
-        when (mode) {
-            PracticeMode.SEQUENTIAL -> viewModel.startAllSequential()
-            PracticeMode.RANDOM -> viewModel.startPractice(mode, 50)
+    // 加载题目（LaunchedEffect 避免重组时反复触发）
+    LaunchedEffect(Unit) {
+        if (state.isLoading) {
+            when (mode) {
+                PracticeMode.SEQUENTIAL -> viewModel.startAllSequential()
+                PracticeMode.RANDOM -> viewModel.startPractice(mode, 50)
+            }
         }
     }
 
@@ -86,7 +89,7 @@ fun PracticeScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
+                            Icons.Filled.ArrowBack,
                             contentDescription = "返回",
                             tint = Color.White,
                         )
@@ -130,7 +133,7 @@ fun PracticeScreen(
         ) {
             // 进度条
             LinearProgressIndicator(
-                progress = { viewModel.progress },
+                progress = viewModel.progress,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(4.dp))
