@@ -8,21 +8,18 @@ object QuestionLoader {
 
     private var cachedQuestions: List<Question>? = null
 
+    private val json = Json { ignoreUnknownKeys = true }
+
     fun load(context: Context): List<Question> {
         cachedQuestions?.let { return it }
 
-        val json = try {
-            context.assets.open("questions.json")
+        val questions = try {
+            val text = context.assets.open("questions.json")
                 .bufferedReader()
                 .use { it.readText() }
+            json.decodeFromString<List<Question>>(text)
         } catch (e: Exception) {
-            null
-        }
-
-        val questions = if (json != null) {
-            Json { ignoreUnknownKeys = true }
-                .decodeFromString<List<Question>>(json)
-        } else {
+            e.printStackTrace()
             emptyList()
         }
 

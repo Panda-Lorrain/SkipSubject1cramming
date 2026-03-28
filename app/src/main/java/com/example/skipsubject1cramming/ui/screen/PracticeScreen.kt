@@ -156,7 +156,7 @@ fun PracticeScreen(
                     fontWeight = FontWeight.Medium,
                 )
                 Text(
-                    text = "难度 ${"★".repeat(question.difficulty)}${"☆".repeat(3 - question.difficulty)}",
+                    text = "难度 ${"★".repeat(question.difficulty.coerceIn(0, 3))}${"☆".repeat((3 - question.difficulty).coerceIn(0, 3))}",
                     fontSize = 12.sp,
                     color = Color.White.copy(alpha = 0.4f),
                 )

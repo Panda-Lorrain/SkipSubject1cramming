@@ -2,11 +2,14 @@ package com.example.skipsubject1cramming.ui.viewmodel
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import com.example.skipsubject1cramming.data.QuestionLoader
 import com.example.skipsubject1cramming.data.model.Question
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 enum class PracticeMode {
     SEQUENTIAL, RANDOM
@@ -29,22 +32,26 @@ class PracticeViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startPractice(mode: PracticeMode, count: Int = 50) {
         val context = getApplication<Application>()
-        val questions = when (mode) {
-            PracticeMode.SEQUENTIAL -> QuestionLoader.load(context).take(count)
-            PracticeMode.RANDOM -> QuestionLoader.getRandomQuestions(context, count)
+        viewModelScope.launch(Dispatchers.IO) {
+            val questions = when (mode) {
+                PracticeMode.SEQUENTIAL -> QuestionLoader.load(context).take(count)
+                PracticeMode.RANDOM -> QuestionLoader.getRandomQuestions(context, count)
+            }
+            _state.value = PracticeState(
+                questions = questions,
+                isLoading = false,
+            )
         }
-        _state.value = PracticeState(
-            questions = questions,
-            isLoading = false,
-        )
     }
 
     fun startAllSequential() {
         val context = getApplication<Application>()
-        _state.value = PracticeState(
-            questions = QuestionLoader.load(context),
-            isLoading = false,
-        )
+        viewModelScope.launch(Dispatchers.IO) {
+            _state.value = PracticeState(
+                questions = QuestionLoader.load(context),
+                isLoading = false,
+            )
+        }
     }
 
     val currentQuestion: Question?
