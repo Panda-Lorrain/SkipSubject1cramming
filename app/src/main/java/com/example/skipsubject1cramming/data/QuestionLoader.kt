@@ -1,6 +1,7 @@
 package com.example.skipsubject1cramming.data
 
 import android.content.Context
+import android.util.Log
 import com.example.skipsubject1cramming.data.model.Question
 import kotlinx.serialization.json.Json
 
@@ -13,18 +14,17 @@ object QuestionLoader {
     fun load(context: Context): List<Question> {
         cachedQuestions?.let { return it }
 
-        val questions = try {
+        return try {
             val text = context.assets.open("questions.json")
                 .bufferedReader()
                 .use { it.readText() }
-            json.decodeFromString<List<Question>>(text)
+            val questions = json.decodeFromString<List<Question>>(text)
+            cachedQuestions = questions
+            questions
         } catch (e: Exception) {
-            e.printStackTrace()
-            emptyList()
+            Log.e("QuestionLoader", "Failed to load questions", e)
+            emptyList()  // Don't cache empty list - allow retry
         }
-
-        cachedQuestions = questions
-        return questions
     }
 
     fun getRandomQuestions(context: Context, count: Int = 50): List<Question> {
