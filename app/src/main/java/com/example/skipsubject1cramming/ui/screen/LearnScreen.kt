@@ -212,7 +212,7 @@ private fun LearnQueueContent(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "第 ${state.currentIndex + 1} 题",
+                text = "${state.masteredInSession}/${state.totalInSession} 题",
                 color = Color(0xFF94A3B8),
                 fontSize = 13.sp,
             )

@@ -239,7 +239,6 @@ class LearnViewModel(app: Application) : AndroidViewModel(app) {
         // Learn 队列模式下也要处理
         if (current.isLearnMode) {
             learnQueue?.handleAnswer(questionId, false)
-            updateQueueState()
         }
     }
 
@@ -275,7 +274,6 @@ class LearnViewModel(app: Application) : AndroidViewModel(app) {
         // Learn 队列模式下驱动队列
         if (current.isLearnMode) {
             learnQueue?.handleAnswer(question.id, correct)
-            updateQueueState()
         }
     }
 
@@ -337,20 +335,7 @@ class LearnViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(isSessionComplete = false)
     }
 
-    /** 更新队列相关的 UI 状态 */
-    private fun updateQueueState() {
-        val queue = learnQueue ?: return
-        val current = _state.value
-        val questionId = current.questions.getOrNull(current.currentIndex)?.question?.id ?: return
-
-        _state.value = current.copy(
-            streakForCurrent = queue.getStreak(questionId),
-            masteredInSession = queue.masteredIds.size,
-            currentStreakMap = queue.getAllStreaks(),
-        )
-    }
-
-    /** 保存当前 session 快照到 DataStore */
+    /** 切换当前题目的收藏状态 */
     private fun saveSnapshot() {
         val current = _state.value
         if (current.questions.isEmpty()) return
