@@ -1,10 +1,14 @@
 package com.example.skipsubject1cramming.ui.screen
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -19,15 +23,20 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 import com.example.skipsubject1cramming.data.learn.LearnQueue
 import com.example.skipsubject1cramming.data.model.QuestionWithProgress
 import com.example.skipsubject1cramming.data.model.displayType
@@ -399,37 +408,11 @@ private fun LearnQueueContent(
                 )
             }
 
-            // 解析（默认展开）
-            Spacer(Modifier.height(8.dp))
-            if (question.answerSkill.isNotBlank()) {
-                Surface(
-                    color = Color(0xFF1A73E8).copy(alpha = 0.1f),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = "💡 ${question.answerSkill}",
-                        color = Color(0xFF60A5FA),
-                        fontSize = 14.sp,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-            }
-            if (question.answerSkillExplain.isNotBlank()) {
-                Surface(
-                    color = Color(0xFF1E293B),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = question.answerSkillExplain,
-                        color = Color(0xFFCBD5E1),
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        modifier = Modifier.padding(12.dp),
-                    )
-                }
-            }
+            // 解析区域（上滑展开）
+            SwipeUpExplanation(
+                answerSkill = question.answerSkill,
+                answerSkillExplain = question.answerSkillExplain,
+            )
         }
 
         Spacer(Modifier.height(16.dp))
@@ -904,4 +887,160 @@ private fun SessionCompleteDialog(
             }
         },
     )
+}
+
+// ==================== 上滑展开解析组件 ====================
+
+@Composable
+private fun SwipeUpExplanation(
+    answerSkill: String,
+    answerSkillExplain: String,
+) {
+    // 只有有解析内容时才显示
+    if (answerSkill.isBlank() && answerSkillExplain.isBlank()) return
+
+    var isExpanded by remember { mutableStateOf(false) }
+    val expandProgress = remember { Animatable(0f) }
+    val contentHeightPx = remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+
+    // 内容高度（展开后的高度）
+    val contentHeightDp = with(density) { contentHeightPx.intValue.toDp() }
+
+    // 动画驱动展开/收起
+    LaunchedEffect(isExpanded) {
+        val target = if (isExpanded) 1f else 0f
+        expandProgress.animateTo(
+            targetValue = target,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp),
+    ) {
+        // 解析内容（可折叠）
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(
+                    if (contentHeightPx.intValue > 0) {
+                        (contentHeightDp * expandProgress.value).coerceAtLeast(0.dp)
+                    } else {
+                        0.dp
+                    }
+                )
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF1E293B)),
+            contentAlignment = Alignment.TopStart,
+        ) {
+            if (contentHeightPx.intValue > 0) {
+                Column(
+                    modifier = Modifier
+                        .onSizeChanged { contentHeightPx.intValue = it.height }
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    if (answerSkill.isNotBlank()) {
+                        Surface(
+                            color = Color(0xFF1A73E8).copy(alpha = 0.1f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = "💡 ${answerSkill}",
+                                color = Color(0xFF60A5FA),
+                                fontSize = 14.sp,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    }
+                    if (answerSkillExplain.isNotBlank()) {
+                        Surface(
+                            color = Color(0xFF1E293B),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = answerSkillExplain,
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                modifier = Modifier.padding(12.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+            } else {
+                // 首次测量：不可见但测量高度
+                Column(
+                    modifier = Modifier
+                        .onSizeChanged { contentHeightPx.intValue = it.height }
+                        .alpha(0f),
+                ) {
+                    if (answerSkill.isNotBlank()) {
+                        Text(
+                            text = answerSkill,
+                            fontSize = 14.sp,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                    if (answerSkillExplain.isNotBlank()) {
+                        Text(
+                            text = answerSkillExplain,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        // 上滑提示区域
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(isExpanded) {
+                    if (!isExpanded) {
+                        detectVerticalDragGestures(
+                            onDragEnd = {
+                                scope.launch {
+                                    isExpanded = true
+                                }
+                            },
+                            onVerticalDrag = { _, dragAmount ->
+                                // 向上拖拽超过阈值时展开
+                                if (dragAmount < -60f) {
+                                    scope.launch {
+                                        isExpanded = true
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+                .clickable(enabled = !isExpanded) {
+                    scope.launch {
+                        isExpanded = true
+                    }
+                }
+                .padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = if (isExpanded) "收起解析 ▲" else "上滑查看解析 ▲",
+                    color = Color(0xFF60A5FA).copy(alpha = if (isExpanded) 1f else 0.6f),
+                    fontSize = 13.sp,
+                )
+            }
+        }
+    }
 }
