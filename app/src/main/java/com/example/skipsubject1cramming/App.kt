@@ -6,11 +6,12 @@ import com.example.skipsubject1cramming.data.QuestionRepository
 import com.example.skipsubject1cramming.data.local.ProgressStore
 
 class App : Application() {
+    val progressStore by lazy { ProgressStore(this) }
     val repository by lazy {
         QuestionRepository(
             context = this,
             questionLoader = QuestionLoader,
-            progressStore = ProgressStore(this),
+            progressStore = progressStore,
         )
     }
 }

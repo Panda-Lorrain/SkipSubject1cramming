@@ -22,7 +22,7 @@ data class ProgressStats(
 class QuestionRepository(
     private val context: Context,
     private val questionLoader: QuestionLoader,
-    private val progressStore: ProgressStore,
+    val progressStore: ProgressStore,
 ) {
 
     val allQuestions by lazy { questionLoader.load(context) }
@@ -37,13 +37,13 @@ class QuestionRepository(
         }
     }
 
-    // ---- 学习模块：获取未学题目 ----
+    // ---- 学习模块：获取未学题目（随机抽取） ----
 
     suspend fun getNewQuestions(count: Int = 20): List<QuestionWithProgress> {
         val progressMap = progressStore.progressMap.first()
         val newQuestions = allQuestions
             .filter { progressMap[it.id] == null || progressMap[it.id]!!.mastery == 0 }
-            .sortedWith(compareBy({ it.chapterId }, { it.difficulty }))
+            .shuffled()
             .take(count)
         return newQuestions.map { q ->
             QuestionWithProgress(q, progressMap[q.id] ?: QuestionProgress(q.id))

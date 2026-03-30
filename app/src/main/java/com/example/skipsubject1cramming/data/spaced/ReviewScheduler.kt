@@ -19,9 +19,9 @@ object ReviewScheduler {
         return if (remembered) {
             val newMastery = (current.mastery + 1).coerceAtMost(3)
             val interval = when (newMastery) {
-                1 -> 4 * 60 * 60 * 1000L    // 4 小时
-                2 -> 24 * 60 * 60 * 1000L   // 1 天
-                3 -> 7 * 24 * 60 * 60 * 1000L // 7 天
+                1 -> 0L                         // 首次学完，立即可复习
+                2 -> 24 * 60 * 60 * 1000L       // 1 天
+                3 -> 7 * 24 * 60 * 60 * 1000L    // 7 天
                 else -> 24 * 60 * 60 * 1000L
             }
             current.copy(
@@ -31,7 +31,8 @@ object ReviewScheduler {
                 correctCount = current.correctCount + 1,
             )
         } else {
-            val newMastery = (current.mastery - 1).coerceAtLeast(0)
+            // 答错：mastery 最低保持 1，保证留在复习队列
+            val newMastery = if (current.mastery > 1) current.mastery - 1 else 1
             current.copy(
                 mastery = newMastery,
                 lastReviewAt = now,

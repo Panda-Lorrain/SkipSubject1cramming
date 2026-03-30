@@ -16,7 +16,7 @@ class MainActivity : ComponentActivity() {
             SkipSubject1CrammingTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
-                    color = androidx.compose.ui.graphics.Color(0xFF0F172A)
+                    color = androidx.compose.ui.graphics.Color.White
                 ) {
                     AppNavigation()
                 }

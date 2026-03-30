@@ -9,7 +9,9 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.skipsubject1cramming.data.model.DailyRecord
 import com.example.skipsubject1cramming.data.model.ExamResult
 import com.example.skipsubject1cramming.data.model.QuestionProgress
+import com.example.skipsubject1cramming.ui.viewmodel.LearnSessionSnapshot
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,6 +31,8 @@ class ProgressStore(private val context: Context) {
     private val progressKey = stringPreferencesKey("question_progress_json")
     private val dailyRecordsKey = stringPreferencesKey("daily_records_json")
     private val examResultsKey = stringPreferencesKey("exam_results_json")
+    private val learnSessionKey = stringPreferencesKey("learn_session_json")
+    private val reviewSessionKey = stringPreferencesKey("review_session_json")
 
     // ---- Progress ----
 
@@ -102,6 +106,33 @@ class ProgressStore(private val context: Context) {
 
                 current.add(result)
                 prefs[examResultsKey] = json.encodeToString(current)
+            }
+        }
+    }
+
+    // ---- Learn/Review Session Snapshot ----
+
+    suspend fun saveSessionSnapshot(tab: String, snapshot: LearnSessionSnapshot) {
+        val key = if (tab == "REVIEW") reviewSessionKey else learnSessionKey
+        mutex.withLock {
+            context.progressDataStore.edit { prefs ->
+                prefs[key] = json.encodeToString(snapshot)
+            }
+        }
+    }
+
+    suspend fun loadSessionSnapshot(tab: String): LearnSessionSnapshot? {
+        val key = if (tab == "REVIEW") reviewSessionKey else learnSessionKey
+        val raw = context.progressDataStore.data.first()
+        val jsonStr = raw[key] ?: return null
+        return json.decodeFromString<LearnSessionSnapshot>(jsonStr)
+    }
+
+    suspend fun clearSessionSnapshot(tab: String) {
+        val key = if (tab == "REVIEW") reviewSessionKey else learnSessionKey
+        mutex.withLock {
+            context.progressDataStore.edit { prefs ->
+                prefs.remove(key)
             }
         }
     }

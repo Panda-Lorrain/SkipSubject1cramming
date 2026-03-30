@@ -13,17 +13,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,11 +42,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
@@ -47,23 +55,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.skipsubject1cramming.App
 import com.example.skipsubject1cramming.data.ProgressStats
+import com.example.skipsubject1cramming.data.model.QuestionWithProgress
+import com.example.skipsubject1cramming.data.model.displayType
 import com.example.skipsubject1cramming.ui.viewmodel.LearnTab
 
 // ==================== Navigation ====================
-
-data class BottomNavItem(
-    val icon: ImageVector,
-    val label: String,
-    val route: String,
-)
-
-val bottomNavItems = listOf(
-    BottomNavItem(Icons.Filled.MenuBook, "首页", "home"),
-    BottomNavItem(Icons.Outlined.FavoriteBorder, "收藏", "favorites"),
-    BottomNavItem(Icons.Outlined.BarChart, "统计", "stats"),
-)
-
-// ==================== App Navigation ====================
 
 @Composable
 fun AppNavigation() {
@@ -74,7 +70,7 @@ fun AppNavigation() {
         startDestination = "home",
     ) {
         composable("home") {
-            HomeContent(navController = navController)
+            MainScreen(navController = navController)
         }
         composable("learn") {
             LearnScreen(
@@ -88,90 +84,190 @@ fun AppNavigation() {
                 onBack = { navController.popBackStack() },
             )
         }
+        composable("favorites") {
+            FavoritesScreen(
+                onBack = { navController.popBackStack() },
+            )
+        }
         composable("exam") {
             ExamScreen(
                 onBack = { navController.popBackStack() },
             )
         }
-        composable("favorites") {
-            PlaceholderPage("收藏", Icons.Outlined.FavoriteBorder)
-        }
-        composable("stats") {
-            PlaceholderPage("统计", Icons.Outlined.BarChart)
-        }
-        composable("profile") {
-            PlaceholderPage("个人中心", Icons.Filled.Person)
+    }
+}
+
+// ==================== Main Screen (with bottom tabs) ====================
+
+@Composable
+private fun MainScreen(navController: NavHostController) {
+    var selectedTab by remember { mutableIntStateOf(0) }
+
+    Scaffold(
+        bottomBar = {
+            NavigationBar(
+                containerColor = Color.White,
+            ) {
+                NavigationBarItem(
+                    icon = { Icon(Icons.Filled.Home, contentDescription = "学习") },
+                    label = { Text("学习") },
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                        indicatorColor = Color(0xFF1A73E8).copy(alpha = 0.1f),
+                        selectedIconColor = Color(0xFF1A73E8),
+                        selectedTextColor = Color(0xFF1A73E8),
+                        unselectedIconColor = Color(0xFF9CA3AF),
+                        unselectedTextColor = Color(0xFF9CA3AF),
+                    ),
+                )
+                NavigationBarItem(
+                    icon = {
+                        Icon(
+                            if (selectedTab == 1) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = "收藏",
+                        )
+                    },
+                    label = { Text("收藏") },
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                        indicatorColor = Color(0xFFEF4444).copy(alpha = 0.1f),
+                        selectedIconColor = Color(0xFFEF4444),
+                        selectedTextColor = Color(0xFFEF4444),
+                        unselectedIconColor = Color(0xFF9CA3AF),
+                        unselectedTextColor = Color(0xFF9CA3AF),
+                    ),
+                )
+            }
+        },
+    ) { paddingValues ->
+        when (selectedTab) {
+            0 -> HomePage(navController = navController, modifier = Modifier.padding(paddingValues))
+            1 -> navController.navigate("favorites")
         }
     }
 }
 
-// ==================== Home Content (极简首页) ====================
+// ==================== Favorites Page (收藏列表) ====================
 
 @Composable
-fun HomeContent(navController: NavHostController) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+private fun FavoritesPage(navController: NavHostController, modifier: Modifier = Modifier) {
+    val app = navController.context.applicationContext as App
+    val repository = app.repository
+    val favorites by repository.getFavorites().collectAsState(initial = emptyList())
 
-    fun navigateToTab(route: String) {
-        if (navController.currentDestination?.route != route) {
-            navController.navigate(route) {
-                popUpTo("home") { saveState = true }
-                launchSingleTop = true
-                restoreState = true
-            }
+    Column(
+        modifier = modifier.fillMaxSize().background(Color.White),
+    ) {
+        // 标题栏
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.White)
+                .padding(top = 48.dp, bottom = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "收藏题库",
+                color = Color(0xFF1A1A2E),
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+            )
         }
-    }
 
-    Scaffold(
-        containerColor = Color(0xFF0F172A),
-        bottomBar = {
-            NavigationBar(
-                containerColor = Color(0xCC000000),
-                tonalElevation = 0.dp,
+        if (favorites.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
             ) {
-                bottomNavItems.forEachIndexed { index, item ->
-                    NavigationBarItem(
-                        selected = selectedTab == index,
-                        onClick = {
-                            selectedTab = index
-                            navigateToTab(item.route)
-                        },
-                        icon = {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = item.label,
-                            )
-                        },
-                        label = { Text(item.label, fontSize = 11.sp) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = Color.White,
-                            selectedTextColor = Color.White,
-                            unselectedIconColor = Color.White.copy(alpha = 0.4f),
-                            unselectedTextColor = Color.White.copy(alpha = 0.4f),
-                            indicatorColor = Color.Transparent,
-                        ),
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        Icons.Outlined.FavoriteBorder,
+                        contentDescription = null,
+                        tint = Color(0xFFD1D5DB),
+                        modifier = Modifier.size(64.dp),
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = "暂无收藏题目",
+                        color = Color(0xFF9CA3AF),
+                        fontSize = 15.sp,
+                    )
+                    Text(
+                        text = "在学习或复习时点击右上角 ❤️ 收藏",
+                        color = Color(0xFFD1D5DB),
+                        fontSize = 13.sp,
                     )
                 }
             }
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            when (selectedTab) {
-                0 -> HomePage(navController = navController)
-                1 -> PlaceholderPage("收藏", Icons.Outlined.FavoriteBorder)
-                2 -> PlaceholderPage("统计", Icons.Outlined.BarChart)
+        } else {
+            Text(
+                text = "共 ${favorites.size} 道收藏题目",
+                color = Color(0xFF6B7280),
+                fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    horizontal = 20.dp, vertical = 8.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(favorites, key = { it.question.id }) { qwp ->
+                    FavoriteItemCard(qwp = qwp)
+                }
             }
         }
     }
 }
 
-// ==================== Home Page (极简设计) ====================
+@Composable
+private fun FavoriteItemCard(qwp: QuestionWithProgress) {
+    Card(
+        shape = RoundedCornerShape(12.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFF9FAFB)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+        ) {
+            Text(
+                text = qwp.question.question,
+                color = Color(0xFF1A1A2E),
+                fontSize = 15.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                lineHeight = 22.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            Row {
+                Text(
+                    text = qwp.question.displayType,
+                    color = Color(0xFF1A73E8),
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .background(Color(0xFF1A73E8).copy(alpha = 0.1f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "答案：${qwp.question.answer}",
+                    color = Color(0xFF6B7280),
+                    fontSize = 12.sp,
+                )
+            }
+        }
+    }
+}
+
+// ==================== Home Page ====================
 
 @Composable
-private fun HomePage(navController: NavHostController) {
+fun HomePage(navController: NavHostController, modifier: Modifier = Modifier) {
     val app = navController.context.applicationContext as App
     val repository = app.repository
 
@@ -180,17 +276,15 @@ private fun HomePage(navController: NavHostController) {
             totalQuestions = 0, learnedCount = 0, masteredCount = 0, reviewDueCount = 0,
         ),
     )
-    val examResults by repository.examResults.collectAsState(initial = emptyList())
-    val latestScore: Int? = examResults.lastOrNull()?.score
 
     Box(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0F172A)),
+            .background(Color.White),
     ) {
         // 左上角个人中心按钮
         IconButton(
-            onClick = { navController.navigate("profile") },
+            onClick = { /* TODO: 个人中心 */ },
             modifier = Modifier
                 .padding(16.dp)
                 .align(Alignment.TopStart),
@@ -198,109 +292,127 @@ private fun HomePage(navController: NavHostController) {
             Icon(
                 imageVector = Icons.Filled.Person,
                 contentDescription = "个人中心",
-                tint = Color.White.copy(alpha = 0.7f),
+                tint = Color(0xFF6B7280),
                 modifier = Modifier.size(28.dp),
             )
         }
 
-        // 两个大圆形按钮：练 & 考
-        Row(
+        // 标题
+        Text(
+            text = "不刷科目一",
+            color = Color(0xFF1A1A2E),
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 64.dp),
+        )
+
+        // 学习进度
+        Text(
+            text = "已学 ${stats.learnedCount} / ${stats.totalQuestions} 题",
+            color = Color(0xFF6B7280),
+            fontSize = 14.sp,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 96.dp),
+        )
+
+        // 三个卡片：学习、复习、考试
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 40.dp)
-                .padding(horizontal = 40.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
+                .align(Alignment.Center)
+                .padding(horizontal = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // 练 按钮
-            CircularButton(
-                label = "练",
-                subtitle = "已学 ${stats.learnedCount}/${stats.totalQuestions}",
-                bgColor = Color(0xFF1A73E8),
-                onClick = {
-                    // 有待复习题优先进入复习模式，否则学习新题
-                    val route = if (stats.reviewDueCount > 0) "review" else "learn"
-                    navController.navigate(route)
-                },
+            // 学习
+            HomeCard(
+                label = "学习",
+                subtitle = "新题练习",
+                detail = "掌握新知识",
+                color = Color(0xFF1A73E8),
+                onClick = { navController.navigate("learn") },
             )
-
-            // 考 按钮
-            CircularButton(
-                label = "考",
-                subtitle = if (latestScore != null) "上次 ${latestScore} 分" else "尚未考试",
-                bgColor = Color(0xFFFF6D00),
+            // 复习
+            HomeCard(
+                label = "复习",
+                subtitle = if (stats.reviewDueCount > 0) "${stats.reviewDueCount} 题待复习" else "暂无待复习",
+                detail = "巩固记忆",
+                color = Color(0xFFFF6D00),
+                onClick = { navController.navigate("review") },
+            )
+            // 考试
+            HomeCard(
+                label = "考试",
+                subtitle = "模拟考试",
+                detail = "100题全真模拟",
+                color = Color(0xFF22C55E),
                 onClick = { navController.navigate("exam") },
             )
         }
     }
 }
 
-// ==================== 圆形按钮组件 ====================
+// ==================== Home Card ====================
 
 @Composable
-private fun CircularButton(
+private fun HomeCard(
     label: String,
     subtitle: String,
-    bgColor: Color,
+    detail: String,
+    color: Color,
     onClick: () -> Unit,
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(120.dp)
-                .clip(CircleShape)
-                .background(bgColor)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onClick,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                color = Color.White,
-                fontSize = 36.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = subtitle,
-            color = Color(0xFF94A3B8),
-            fontSize = 13.sp,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-// ==================== Placeholder ====================
-
-@Composable
-fun PlaceholderPage(title: String, icon: ImageVector) {
-    Box(
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
         modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF0F172A)),
-        contentAlignment = Alignment.Center,
+            .fillMaxWidth()
+            .height(90.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = Color.White.copy(alpha = 0.2f),
-                modifier = Modifier.size(48.dp),
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "$title — 敬请期待",
-                fontSize = 16.sp,
-                color = Color.White.copy(alpha = 0.3f),
-            )
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // 左侧色块标签
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .background(color, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    color = Color.White,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Spacer(Modifier.width(20.dp))
+            Column {
+                Text(
+                    text = subtitle,
+                    color = Color(0xFF1A1A2E),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = detail,
+                    color = Color(0xFF9CA3AF),
+                    fontSize = 13.sp,
+                )
+            }
         }
     }
 }
