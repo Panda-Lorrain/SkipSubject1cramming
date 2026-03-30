@@ -19,8 +19,9 @@ object ReviewScheduler {
         return if (remembered) {
             val newMastery = (current.mastery + 1).coerceAtMost(3)
             val interval = when (newMastery) {
-                1 -> 0L                         // 首次学完，立即可复习
-                2 -> 24 * 60 * 60 * 1000L       // 1 天
+                0 -> 5 * 60 * 1000L              // 5 分钟
+                1 -> 30 * 60 * 1000L             // 30 分钟
+                2 -> 24 * 60 * 60 * 1000L        // 1 天
                 3 -> 7 * 24 * 60 * 60 * 1000L    // 7 天
                 else -> 24 * 60 * 60 * 1000L
             }
@@ -31,12 +32,12 @@ object ReviewScheduler {
                 correctCount = current.correctCount + 1,
             )
         } else {
-            // 答错：mastery 最低保持 1，保证留在复习队列
-            val newMastery = if (current.mastery > 1) current.mastery - 1 else 1
+            // 答错：mastery 回退到 0，5 分钟后再复习
             current.copy(
-                mastery = newMastery,
+                mastery = 0,
+                currentStreak = 0,
                 lastReviewAt = now,
-                nextReviewAt = now + 10 * 60 * 1000L, // 10 分钟
+                nextReviewAt = now + 5 * 60 * 1000L,
                 wrongCount = current.wrongCount + 1,
             )
         }

@@ -11,4 +11,5 @@ data class QuestionProgress(
     val correctCount: Int = 0,
     val wrongCount: Int = 0,
     val isFavorite: Boolean = false,
+    val currentStreak: Int = 0,        // 当前连续正确次数（Learn 模式用）
 )
