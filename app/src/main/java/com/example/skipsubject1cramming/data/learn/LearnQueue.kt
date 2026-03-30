@@ -3,120 +3,142 @@ package com.example.skipsubject1cramming.data.learn
 import com.example.skipsubject1cramming.data.model.QuestionWithProgress
 
 /**
- * 学习队列管理器
+ * 学习队列 — 小窗口渐进模式
  *
- * 核心逻辑：
- * - 新题首次出现 → 用户答题 → 答对放入等待队列（N题后复现），答错放回新题队列
- * - 复现时答对 → streak+1 → 继续等待复现或掌握
- * - 复现时答错 → streak清零 → 放回新题队列
- * - 连续3次答对 = 掌握，移出队列
- * - 所有题掌握 = 学习完成
+ * 工作方式：
+ * 1. 初始从题库取5道新题放入展示队列
+ * 2. 在这5道题内循环：
+ *    - 答对（未掌握）→ 移出队列，加入等待列表，间隔3题后重新出现
+ *    - 答错 → 移到队列末尾，继续出现
+ *    - 连续3次答对 → 掌握，从题库补1道新题
+ * 3. 全部掌握 = 完成
  */
-class LearnQueue(initialQuestions: List<QuestionWithProgress>) {
+class LearnQueue(allQuestions: List<QuestionWithProgress>) {
 
     companion object {
-        const val STREAK_TO_MASTER = 3    // 连续3次答对 = 掌握
-        const val REPEAT_INTERVAL = 3     // 每隔3题复现一次
+        const val STREAK_TO_MASTER = 3
+        const val REPEAT_INTERVAL = 3
+        const val WINDOW_SIZE = 5
     }
 
     data class QueueItem(
         val question: QuestionWithProgress,
-        val appearanceCount: Int,
+        val appearance: Int,  // 第几次出现 (1, 2, 3)
     )
 
-    private data class WaitingItem(
-        val question: QuestionWithProgress,
-        val waitUntilConsumed: Int,  // 当 consumedCount 达到这个值时插入
-    )
+    // 所有题目的索引，方便通过 ID 找对象
+    private val questionMap: Map<String, QuestionWithProgress>
 
-    private val newQueue = initialQuestions.toMutableList()
-    private val waitingItems = mutableListOf<WaitingItem>()
-    private val displayQueue = mutableListOf<QueueItem>()
+    // 题库：尚未进入窗口的题目 ID
+    private val pool = ArrayDeque<String>()
+
+    // 展示队列：即将出现的题目
+    private val queue = ArrayDeque<QueueItem>()
+
+    // 等待复现：题目ID → 何时重新出现（consumed 达到此值时插入）
+    private val waiting = mutableMapOf<String, Int>()
+
+    // 每道题的连续答对次数
     private val streakMap = mutableMapOf<String, Int>()
-    private val _masteredIds = mutableSetOf<String>()
 
-    // 全局消费计数器，每次 consumeCurrent +1
-    private var consumedCount = 0
+    // 已掌握的题目 ID
+    private val masteredSet = mutableSetOf<String>()
 
-    val masteredIds: Set<String> get() = _masteredIds
-    val totalQuestionCount: Int = initialQuestions.size
+    // 已消费的总题数（用于间隔计算）
+    private var consumed = 0
+
+    val totalQuestionCount: Int
+    val masteredCount: Int get() = masteredSet.size
 
     init {
-        initialQuestions.forEach { streakMap[it.question.id] = 0 }
-        rebuildDisplayQueue()
+        questionMap = allQuestions.associateBy { it.question.id }
+        totalQuestionCount = allQuestions.size
+        allQuestions.forEach { streakMap[it.question.id] = 0 }
+        pool.addAll(allQuestions.map { it.question.id })
+        fillQueue()
     }
 
-    val items: List<QueueItem> get() = displayQueue.toList()
-    val isEmpty: Boolean get() = displayQueue.isEmpty()
-    val size: Int get() = displayQueue.size
+    /** 当前展示队列是否全部完成 */
+    val isEmpty: Boolean
+        get() = queue.isEmpty() && waiting.isEmpty() && pool.isEmpty()
 
+    /** 获取当前展示队列的快照 */
+    fun items(): List<QueueItem> = queue.toList()
+
+    /** 获取某题的连续答对次数 */
     fun getStreak(questionId: String): Int = streakMap[questionId] ?: 0
+
+    /** 获取所有 streak */
     fun getAllStreaks(): Map<String, Int> = streakMap.toMap()
 
-    fun handleAnswer(questionId: String, correct: Boolean) {
-        val target = newQueue.find { it.question.id == questionId }
-            ?: waitingItems.find { it.question.question.id == questionId }?.question
-            ?: displayQueue.find { it.question.question.id == questionId }?.question
-            ?: return
+    /** 已掌握的题目 ID 集合 */
+    fun getMasteredIds(): Set<String> = masteredSet.toSet()
+
+    /**
+     * 从题库补充题目到展示队列，维持窗口大小
+     */
+    private fun fillQueue() {
+        val activeSize = queue.size + waiting.size
+        val needed = (WINDOW_SIZE - activeSize).coerceAtLeast(0)
+        repeat(needed) {
+            if (pool.isNotEmpty()) {
+                val id = pool.removeFirst()
+                queue.addLast(QueueItem(questionMap[id]!!, 1))
+            }
+        }
+    }
+
+    /**
+     * 处理答题结果（在用户选择答案时调用）
+     *
+     * @return true 如果该题刚被掌握
+     */
+    fun handleAnswer(questionId: String, correct: Boolean): Boolean {
+        if (questionId !in questionMap) return false
 
         if (correct) {
-            val currentStreak = (streakMap[questionId] ?: 0) + 1
-            streakMap[questionId] = currentStreak
-
-            if (currentStreak >= STREAK_TO_MASTER) {
-                _masteredIds.add(questionId)
-                // 已掌握，无需重建队列
+            streakMap[questionId] = (streakMap[questionId] ?: 0) + 1
+            if (streakMap[questionId]!! >= STREAK_TO_MASTER) {
+                masteredSet.add(questionId)
             } else {
-                // 放入等待队列：再过 REPEAT_INTERVAL 题后复现
-                waitingItems.add(
-                    WaitingItem(
-                        question = target,
-                        waitUntilConsumed = consumedCount + REPEAT_INTERVAL,
-                    )
-                )
+                // 放入等待，间隔 REPEAT_INTERVAL 题后复现
+                waiting[questionId] = consumed + REPEAT_INTERVAL
             }
         } else {
             streakMap[questionId] = 0
         }
 
-        // 从所有队列移除
-        newQueue.removeAll { it.question.id == questionId }
-        waitingItems.removeAll { it.question.question.id == questionId }
-        displayQueue.removeAll { it.question.question.id == questionId }
+        // 从展示队列移除该题
+        queue.removeIf { it.question.question.id == questionId }
 
-        // 答错放回新题队列末尾
         if (!correct) {
-            newQueue.add(target)
+            // 答错：放回队列末尾
+            queue.addLast(QueueItem(questionMap[questionId]!!, 1))
+        } else if (streakMap[questionId]!! >= STREAK_TO_MASTER) {
+            // 刚掌握：从题库补一道新题
+            fillQueue()
         }
+        // 答对但未掌握：题目在 waiting 里，不需要放回 queue
 
-        rebuildDisplayQueue()
+        return streakMap[questionId]!! >= STREAK_TO_MASTER
     }
 
+    /**
+     * 消费当前题目（在用户点"下一题"时调用）
+     */
     fun consumeCurrent() {
-        if (displayQueue.isNotEmpty()) {
-            displayQueue.removeAt(0)
-            consumedCount++
-            insertDueWaitingItems()
-        }
-    }
-
-    private fun rebuildDisplayQueue() {
-        displayQueue.clear()
-        newQueue.forEach { q ->
-            displayQueue.add(QueueItem(q, 1))
-        }
-        insertDueWaitingItems()
-    }
-
-    private fun insertDueWaitingItems() {
-        val dueItems = waitingItems.filter { it.waitUntilConsumed <= consumedCount }
-        waitingItems.removeAll(dueItems)
-
-        dueItems.forEach { item ->
-            val streak = streakMap[item.question.question.id] ?: 0
-            displayQueue.add(
-                QueueItem(item.question, streak + 1)
-            )
+        if (queue.isNotEmpty()) {
+            queue.removeFirst()
+            consumed++
+            // 检查等待列表中是否有到期的题目
+            val dueIds = waiting.entries
+                .filter { it.value <= consumed }
+                .map { it.key }
+            dueIds.forEach { id ->
+                waiting.remove(id)
+                val s = streakMap[id] ?: 0
+                queue.addLast(QueueItem(questionMap[id]!!, s + 1))
+            }
         }
     }
 }
