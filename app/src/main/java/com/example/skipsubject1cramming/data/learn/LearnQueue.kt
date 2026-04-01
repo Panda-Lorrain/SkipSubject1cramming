@@ -90,11 +90,9 @@ class LearnQueue(allQuestions: List<QuestionWithProgress>) {
 
     /**
      * 处理答题结果（在用户选择答案时调用）
-     *
-     * @return true 如果该题刚被掌握
      */
-    fun handleAnswer(questionId: String, correct: Boolean): Boolean {
-        if (questionId !in questionMap) return false
+    fun handleAnswer(questionId: String, correct: Boolean) {
+        if (questionId !in questionMap) return
 
         if (correct) {
             streakMap[questionId] = (streakMap[questionId] ?: 0) + 1
@@ -119,8 +117,6 @@ class LearnQueue(allQuestions: List<QuestionWithProgress>) {
             fillQueue()
         }
         // 答对但未掌握：题目在 waiting 里，不需要放回 queue
-
-        return streakMap[questionId]!! >= STREAK_TO_MASTER
     }
 
     /**
