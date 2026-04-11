@@ -1,42 +1,35 @@
 package com.example.skipsubject1cramming.data.learn
 
 import com.example.skipsubject1cramming.data.model.QuestionWithProgress
+import kotlinx.serialization.Serializable
+
+/** LearnQueue 完整内部状态的序列化表示 */
+@Serializable
+data class QueueSnapshot(
+    val allQuestionIds: List<String>,
+    val streakMap: Map<String, Int>,
+    val masteredIds: List<String>,
+    val answerCount: Int,
+    val waitingMap: Map<String, Int>,
+)
 
 /**
- * 学习队列 — 小窗口渐进模式
+ * 学习队列 — 追加式 Pager 模式
  *
  * 工作方式：
- * 1. 初始从题库取5道新题放入展示队列
- * 2. 在这5道题内循环：
- *    - 答对（未掌握）→ 移出队列，加入等待列表，间隔3题后重新出现
- *    - 答错 → 移到队列末尾，继续出现
- *    - 连续3次答对 → 掌握，从题库补1道新题
- * 3. 全部掌握 = 完成
+ * 1. 初始加载 N 道题，全部展示在 Pager 中
+ * 2. 用户自由滑动浏览，答题后题目留在原位显示解析
+ * 3. 答题时队列在后台追踪：
+ *    - 答对 → streak+1，进入 waiting（间隔5题后复现）
+ *    - 答错 → streak归零，进入 waiting（间隔2题后复现）
+ *    - 连续3次答对 → 掌握，不再复现
+ * 4. 到期的复习题自动追加到 Pager 末尾作为新页面
+ * 5. 全部掌握 = 完成
  */
 class LearnQueue(allQuestions: List<QuestionWithProgress>) {
 
-    companion object {
-        const val STREAK_TO_MASTER = 3
-        const val REPEAT_INTERVAL = 3
-        const val WINDOW_SIZE = 5
-    }
-
-    data class QueueItem(
-        val question: QuestionWithProgress,
-        val appearance: Int,  // 第几次出现 (1, 2, 3)
-    )
-
     // 所有题目的索引，方便通过 ID 找对象
     private val questionMap: Map<String, QuestionWithProgress>
-
-    // 题库：尚未进入窗口的题目 ID
-    private val pool = ArrayDeque<String>()
-
-    // 展示队列：即将出现的题目
-    private val queue = ArrayDeque<QueueItem>()
-
-    // 等待复现：题目ID → 何时重新出现（consumed 达到此值时插入）
-    private val waiting = mutableMapOf<String, Int>()
 
     // 每道题的连续答对次数
     private val streakMap = mutableMapOf<String, Int>()
@@ -44,26 +37,51 @@ class LearnQueue(allQuestions: List<QuestionWithProgress>) {
     // 已掌握的题目 ID
     private val masteredSet = mutableSetOf<String>()
 
-    // 已消费的总题数（用于间隔计算）
-    private var consumed = 0
+    // 已答题总数（用于间隔计算）
+    private var answerCount = 0
+
+    // 等待复现：题目ID → 何时重新出现（answerCount 达到此值时追加新页面）
+    private val waiting = mutableMapOf<String, Int>()
 
     val totalQuestionCount: Int
     val masteredCount: Int get() = masteredSet.size
+
+    companion object {
+        const val STREAK_TO_MASTER = 3
+        const val REPEAT_INTERVAL = 5
+        const val WRONG_INTERVAL = 2
+
+        /** 从快照恢复队列 */
+        fun fromSnapshot(
+            snapshot: QueueSnapshot,
+            questionLookup: (String) -> QuestionWithProgress?,
+        ): LearnQueue? {
+            val allQuestions = snapshot.allQuestionIds.mapNotNull { id ->
+                questionLookup(id)
+            }
+            if (allQuestions.size != snapshot.allQuestionIds.size) return null
+
+            return LearnQueue(allQuestions).apply {
+                answerCount = snapshot.answerCount
+                streakMap.clear()
+                snapshot.streakMap.forEach { (id, streak) -> streakMap[id] = streak }
+                masteredSet.clear()
+                masteredSet.addAll(snapshot.masteredIds)
+                waiting.clear()
+                waiting.putAll(snapshot.waitingMap)
+            }
+        }
+    }
 
     init {
         questionMap = allQuestions.associateBy { it.question.id }
         totalQuestionCount = allQuestions.size
         allQuestions.forEach { streakMap[it.question.id] = 0 }
-        pool.addAll(allQuestions.map { it.question.id })
-        fillQueue()
     }
 
-    /** 当前展示队列是否全部完成 */
-    val isEmpty: Boolean
-        get() = queue.isEmpty() && waiting.isEmpty() && pool.isEmpty()
-
-    /** 获取当前展示队列的快照 */
-    fun items(): List<QueueItem> = queue.toList()
+    /** 所有题目是否已掌握 */
+    val isComplete: Boolean
+        get() = masteredSet.size == totalQuestionCount
 
     /** 获取某题的连续答对次数 */
     fun getStreak(questionId: String): Int = streakMap[questionId] ?: 0
@@ -71,70 +89,87 @@ class LearnQueue(allQuestions: List<QuestionWithProgress>) {
     /** 获取所有 streak */
     fun getAllStreaks(): Map<String, Int> = streakMap.toMap()
 
-    /** 已掌握的题目 ID 集合 */
-    fun getMasteredIds(): Set<String> = masteredSet.toSet()
-
-    /**
-     * 从题库补充题目到展示队列，维持窗口大小
-     */
-    private fun fillQueue() {
-        val activeSize = queue.size + waiting.size
-        val needed = (WINDOW_SIZE - activeSize).coerceAtLeast(0)
-        repeat(needed) {
-            if (pool.isNotEmpty()) {
-                val id = pool.removeFirst()
-                queue.addLast(QueueItem(questionMap[id]!!, 1))
-            }
+    /** 调试信息 */
+    fun getDebugInfo(): String {
+        val shortId: (String) -> String = { it.takeLast(4) }
+        val streakStr = streakMap.entries
+            .filter { it.value > 0 }
+            .joinToString(", ") { "${shortId(it.key)}:${it.value}" }
+        val masteredStr = masteredSet.joinToString(", ") { shortId(it) }
+        val waitingStr = waiting.entries.joinToString(", ") { "${shortId(it.key)}@${it.value}" }
+        return buildString {
+            appendLine("Answered: $answerCount  Mastered: ${masteredSet.size}/$totalQuestionCount")
+            appendLine("Waiting(${waiting.size}): {$waitingStr}")
+            append("Streak: {$streakStr}  Mastered: [$masteredStr]")
         }
     }
 
+    /** 序列化当前队列完整状态 */
+    fun toSnapshot(): QueueSnapshot {
+        return QueueSnapshot(
+            allQuestionIds = questionMap.keys.toList(),
+            streakMap = streakMap.toMap(),
+            masteredIds = masteredSet.toList(),
+            answerCount = answerCount,
+            waitingMap = waiting.toMap(),
+        )
+    }
+
     /**
-     * 处理答题结果（在用户选择答案时调用）
+     * 直接标记为掌握（用户点击"熟"按钮时调用）
+     * 返回需要追加到 Pager 末尾的新页面列表（如果有到期的复习题）
      */
-    fun handleAnswer(questionId: String, correct: Boolean) {
-        if (questionId !in questionMap) return
+    fun markAsMastered(questionId: String): List<QuestionWithProgress> {
+        if (questionId !in questionMap) return emptyList()
+
+        answerCount++
+        streakMap[questionId] = STREAK_TO_MASTER
+        masteredSet.add(questionId)
+        waiting.remove(questionId)
+
+        val dueIds = waiting.entries
+            .filter { it.value <= answerCount }
+            .map { it.key }
+        val newPages = mutableListOf<QuestionWithProgress>()
+        dueIds.forEach { id ->
+            waiting.remove(id)
+            newPages.add(questionMap[id]!!)
+        }
+        return newPages
+    }
+
+    /**
+     * 处理答题结果，返回需要追加到 Pager 末尾的新页面列表。
+     * - 答对：streak+1，间隔 REPEAT_INTERVAL 题后复现
+     * - 答错：streak归零，间隔 WRONG_INTERVAL 题后复现
+     * - 连续 STREAK_TO_MASTER 次答对：掌握，不再复现
+     */
+    fun handleAnswer(questionId: String, correct: Boolean): List<QuestionWithProgress> {
+        if (questionId !in questionMap) return emptyList()
+
+        answerCount++
 
         if (correct) {
             streakMap[questionId] = (streakMap[questionId] ?: 0) + 1
             if (streakMap[questionId]!! >= STREAK_TO_MASTER) {
                 masteredSet.add(questionId)
             } else {
-                // 放入等待，间隔 REPEAT_INTERVAL 题后复现
-                waiting[questionId] = consumed + REPEAT_INTERVAL
+                waiting[questionId] = answerCount + REPEAT_INTERVAL
             }
         } else {
             streakMap[questionId] = 0
+            waiting[questionId] = answerCount + WRONG_INTERVAL
         }
 
-        // 从展示队列移除该题
-        queue.removeIf { it.question.question.id == questionId }
-
-        if (!correct) {
-            // 答错：放回队列末尾
-            queue.addLast(QueueItem(questionMap[questionId]!!, 1))
-        } else if (streakMap[questionId]!! >= STREAK_TO_MASTER) {
-            // 刚掌握：从题库补一道新题
-            fillQueue()
+        // 收集到期的复习题
+        val dueIds = waiting.entries
+            .filter { it.value <= answerCount }
+            .map { it.key }
+        val newPages = mutableListOf<QuestionWithProgress>()
+        dueIds.forEach { id ->
+            waiting.remove(id)
+            newPages.add(questionMap[id]!!)
         }
-        // 答对但未掌握：题目在 waiting 里，不需要放回 queue
-    }
-
-    /**
-     * 消费当前题目（在用户点"下一题"时调用）
-     */
-    fun consumeCurrent() {
-        if (queue.isNotEmpty()) {
-            queue.removeFirst()
-            consumed++
-            // 检查等待列表中是否有到期的题目
-            val dueIds = waiting.entries
-                .filter { it.value <= consumed }
-                .map { it.key }
-            dueIds.forEach { id ->
-                waiting.remove(id)
-                val s = streakMap[id] ?: 0
-                queue.addLast(QueueItem(questionMap[id]!!, s + 1))
-            }
-        }
+        return newPages
     }
 }

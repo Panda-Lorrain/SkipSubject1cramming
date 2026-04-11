@@ -141,6 +141,8 @@ fun LearnScreen(
                     onSelectOption = { viewModel.selectOption(it) },
                     onRevealAnswer = { viewModel.revealAnswer() },
                     onGoToNext = { viewModel.goToNext() },
+                    onGoToQuestion = { viewModel.goToQuestion(it) },
+                    onMarkAsFamiliar = { viewModel.markAsFamiliar() },
                 )
             } else {
                 // ===== 非 Learn 队列模式（Review / Browse / 旧 Learn） =====
@@ -169,28 +171,45 @@ fun LearnScreen(
 
 // ==================== Learn 队列模式内容 ====================
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LearnQueueContent(
     state: LearnState,
     onSelectOption: (Int) -> Unit,
     onRevealAnswer: () -> Unit,
     onGoToNext: () -> Unit,
+    onGoToQuestion: (Int) -> Unit,
+    onMarkAsFamiliar: () -> Unit,
 ) {
-    val currentQ = state.questions.getOrNull(state.currentIndex) ?: return
-    val question = currentQ.question
-    val answerRecord = state.answeredMap[state.currentIndex]
-    val isAnswered = answerRecord != null
-    val selectedOptionIndex = answerRecord?.selectedOptionIndex
-    val isCorrect = answerRecord?.isCorrect
-    val isMastered = question.id in (state.currentStreakMap.keys
-        .filter { state.currentStreakMap[it] ?: 0 >= LearnQueue.STREAK_TO_MASTER })
+    // 计算可滑动范围：所有已答题目 + 当前工作位置
+    val maxAnsweredIndex = state.answeredMap.keys.maxOrNull() ?: -1
+    val pagerPageCount = (maxOf(state.workingIndex, maxAnsweredIndex + 1) + 1)
+        .coerceAtMost(state.questions.size)
+        .coerceAtLeast(1)
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-    ) {
-        // 进度条（已掌握/总数）
+    val pagerState = rememberPagerState(
+        initialPage = state.currentIndex.coerceAtMost(pagerPageCount - 1),
+        pageCount = { pagerPageCount },
+    )
+
+    // 双向同步：Pager 页面变化 -> ViewModel
+    LaunchedEffect(pagerState.currentPage) {
+        if (pagerState.currentPage != state.currentIndex) {
+            onGoToQuestion(pagerState.currentPage)
+        }
+    }
+
+    // 双向同步：ViewModel index 变化 -> Pager
+    LaunchedEffect(state.currentIndex) {
+        if (pagerState.currentPage != state.currentIndex
+            && state.currentIndex < pagerState.pageCount
+        ) {
+            pagerState.animateScrollToPage(state.currentIndex)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // === 固定顶部：进度条 ===
         val progress = if (state.totalInSession > 0) {
             state.masteredInSession.toFloat() / state.totalInSession
         } else 0f
@@ -203,6 +222,85 @@ private fun LearnQueueContent(
             trackColor = Color(0xFF1E293B),
         )
 
+        // === HorizontalPager：每页一题 ===
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.weight(1f),
+            userScrollEnabled = true,
+        ) { page ->
+            LearnQueuePageContent(
+                page = page,
+                state = state,
+                onSelectOption = onSelectOption,
+            )
+        }
+
+        // === 固定底部：按钮 ===
+        val isAnswered = state.answeredMap.containsKey(state.currentIndex)
+        if (!isAnswered) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Button(
+                    onClick = onMarkAsFamiliar,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF22C55E)),
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("熟", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+                Button(
+                    onClick = onRevealAnswer,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155)),
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("显示答案", color = Color(0xFF94A3B8), fontSize = 14.sp)
+                }
+            }
+        } else {
+            Button(
+                onClick = onGoToNext,
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text("下一题", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+// ==================== Learn 队列模式单页内容 ====================
+
+@Composable
+private fun LearnQueuePageContent(
+    page: Int,
+    state: LearnState,
+    onSelectOption: (Int) -> Unit,
+) {
+    val currentQ = state.questions.getOrNull(page) ?: return
+    val question = currentQ.question
+    val answerRecord = state.answeredMap[page]
+    val isAnswered = answerRecord != null
+    val selectedOptionIndex = answerRecord?.selectedOptionIndex
+    val isCorrect = answerRecord?.isCorrect
+    val isMastered = question.id in (state.currentStreakMap.keys
+        .filter { state.currentStreakMap[it] ?: 0 >= LearnQueue.STREAK_TO_MASTER })
+
+    val isCurrentWorkingPage = page == state.currentIndex
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+    ) {
         // 题号 + 出现次数
         Row(
             modifier = Modifier
@@ -216,7 +314,7 @@ private fun LearnQueueContent(
                 color = Color(0xFF94A3B8),
                 fontSize = 13.sp,
             )
-            if (state.appearanceCount > 1) {
+            if (isCurrentWorkingPage && state.appearanceCount > 1) {
                 Surface(
                     color = Color(0xFF1A73E8).copy(alpha = 0.2f),
                     shape = RoundedCornerShape(10.dp),
@@ -234,7 +332,10 @@ private fun LearnQueueContent(
         Spacer(Modifier.height(8.dp))
 
         // 题目类型标签 + 难度
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Surface(
                 color = when (question.type) {
                     1 -> Color(0xFF1A73E8)
@@ -361,14 +462,16 @@ private fun LearnQueueContent(
             }
         }
 
-        // ===== 3 段进度条（核心新增） =====
-        Spacer(Modifier.height(12.dp))
-        StreakProgressBar(
-            currentStreak = state.streakForCurrent,
-            maxStreak = LearnQueue.STREAK_TO_MASTER,
-            isMastered = isMastered,
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
+        // 连击进度条（仅当前工作题显示）
+        if (isCurrentWorkingPage) {
+            Spacer(Modifier.height(12.dp))
+            StreakProgressBar(
+                currentStreak = state.streakForCurrent,
+                maxStreak = LearnQueue.STREAK_TO_MASTER,
+                isMastered = isMastered,
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
 
         // 答案解析区域
         if (isAnswered) {
@@ -416,33 +519,8 @@ private fun LearnQueueContent(
         }
 
         Spacer(Modifier.height(16.dp))
-
-        // 底部按钮
-        if (!isAnswered) {
-            Button(
-                onClick = onRevealAnswer,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF334155)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Text("显示答案", color = Color(0xFF94A3B8), fontSize = 14.sp)
-            }
-        } else {
-            Button(
-                onClick = onGoToNext,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Text("下一题", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-
-        Spacer(Modifier.height(16.dp))
+        // 为底部按钮留出空间
+        Spacer(Modifier.height(56.dp))
     }
 }
 

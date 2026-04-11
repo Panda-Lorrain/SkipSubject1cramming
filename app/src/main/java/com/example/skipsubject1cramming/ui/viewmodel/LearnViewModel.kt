@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.skipsubject1cramming.App
 import com.example.skipsubject1cramming.data.learn.LearnQueue
+import com.example.skipsubject1cramming.data.learn.QueueSnapshot
 import com.example.skipsubject1cramming.data.model.QuestionWithProgress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -32,6 +33,8 @@ data class LearnSessionSnapshot(
     val remembered: Int = 0,
     val notRemembered: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
+    val workingIndex: Int = 0,
+    val queueSnapshotJson: String? = null,
 )
 
 data class LearnState(
@@ -51,6 +54,7 @@ data class LearnState(
     val totalInSession: Int = 0,                 // 本轮总题数
     val currentStreakMap: Map<String, Int> = emptyMap(),  // 所有题的 streak 快照
     val isLearnMode: Boolean = false,            // 是否为队列驱动的 Learn 模式
+    val workingIndex: Int = 0,                   // 当前工作位置（滑动时不更新，仅"下一题"推进）
 )
 
 class LearnViewModel(app: Application) : AndroidViewModel(app) {
@@ -78,10 +82,58 @@ class LearnViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _state.value = _state.value.copy(isLoading = true)
 
-            // 清除旧快照，确保走队列模式
-            progressStore.clearSessionSnapshot("LEARN")
+            // 尝试恢复上次的 session
+            val snapshot = progressStore.loadSessionSnapshot("LEARN")
+            if (snapshot != null && snapshot.queueSnapshotJson != null) {
+                val restoredQuestions = repository.allQuestions
+                    .filter { it.id in snapshot.questionIds }
+                    .map { q -> QuestionWithProgress(q) }
 
-            // 获取未学题目
+                if (restoredQuestions.size == snapshot.questionIds.size) {
+                    val queueSnapshot = try {
+                        json.decodeFromString<QueueSnapshot>(snapshot.queueSnapshotJson)
+                    } catch (_: Exception) { null }
+
+                    if (queueSnapshot != null) {
+                        val restoredQueue = LearnQueue.fromSnapshot(queueSnapshot) { id ->
+                            repository.allQuestions.find { it.id == id }
+                                ?.let { QuestionWithProgress(it) }
+                        }
+
+                        if (restoredQueue != null) {
+                            learnQueue = restoredQueue
+                            val restoredMap = try {
+                                json.decodeFromString<Map<Int, AnswerRecord>>(snapshot.answeredMapJson)
+                            } catch (_: Exception) { emptyMap() }
+
+                            val currentQuestionId = restoredQuestions
+                                .getOrNull(snapshot.currentIndex)?.question?.id ?: ""
+
+                            _state.value = _state.value.copy(
+                                questions = restoredQuestions,
+                                currentIndex = snapshot.currentIndex.coerceIn(0, restoredQuestions.size - 1),
+                                answeredMap = restoredMap,
+                                remembered = snapshot.remembered,
+                                notRemembered = snapshot.notRemembered,
+                                isLoading = false,
+                                isSessionComplete = false,
+                                currentTab = LearnTab.LEARN,
+                                isLearnMode = true,
+                                appearanceCount = 1,
+                                streakForCurrent = restoredQueue.getStreak(currentQuestionId),
+                                masteredInSession = restoredQueue.masteredCount,
+                                totalInSession = restoredQueue.totalQuestionCount,
+                                currentStreakMap = restoredQueue.getAllStreaks(),
+                                workingIndex = snapshot.workingIndex,
+                            )
+                            syncFavoritesFromProgress()
+                            return@launch
+                        }
+                    }
+                }
+            }
+
+            // 无快照可恢复，开始新 session
             val newQuestions = repository.getNewQuestions(count)
 
             if (newQuestions.isEmpty()) {
@@ -97,9 +149,8 @@ class LearnViewModel(app: Application) : AndroidViewModel(app) {
             val queue = LearnQueue(newQuestions)
             learnQueue = queue
 
-            val displayItems = queue.items()
             _state.value = _state.value.copy(
-                questions = displayItems.map { it.question },
+                questions = newQuestions,
                 currentIndex = 0,
                 answeredMap = emptyMap(),
                 remembered = 0,
@@ -108,11 +159,12 @@ class LearnViewModel(app: Application) : AndroidViewModel(app) {
                 isSessionComplete = false,
                 currentTab = LearnTab.LEARN,
                 isLearnMode = true,
-                appearanceCount = displayItems.firstOrNull()?.appearance ?: 1,
-                streakForCurrent = queue.getStreak(displayItems.firstOrNull()?.question?.question?.id ?: ""),
+                appearanceCount = 1,
+                streakForCurrent = 0,
                 masteredInSession = queue.masteredCount,
                 totalInSession = queue.totalQuestionCount,
                 currentStreakMap = queue.getAllStreaks(),
+                workingIndex = 0,
             )
             syncFavoritesFromProgress()
         }
@@ -189,12 +241,12 @@ class LearnViewModel(app: Application) : AndroidViewModel(app) {
 
     fun revealAnswer() {
         val current = _state.value
+        if (current.answeredMap.containsKey(current.currentIndex)) return
         val idx = current.currentIndex
         _state.value = current.copy(
             answeredMap = current.answeredMap + (idx to AnswerRecord()),
             notRemembered = current.notRemembered + 1,
         )
-        saveSnapshot()
 
         // 显示答案 = 没记住
         val questionId = current.questions.getOrNull(idx)?.question?.id ?: return
@@ -205,15 +257,19 @@ class LearnViewModel(app: Application) : AndroidViewModel(app) {
 
         // Learn 队列模式下也要处理
         if (current.isLearnMode) {
-            learnQueue?.handleAnswer(questionId, false)
-            // 答题后立即更新当前题的 streak 显示
+            val newPages = learnQueue?.handleAnswer(questionId, false) ?: emptyList()
+            val updatedQuestions = if (newPages.isNotEmpty()) current.questions + newPages else current.questions
             val queue = learnQueue ?: return
             _state.value = _state.value.copy(
+                questions = updatedQuestions,
                 streakForCurrent = queue.getStreak(questionId),
                 masteredInSession = queue.masteredCount,
                 currentStreakMap = queue.getAllStreaks(),
+                totalInSession = queue.totalQuestionCount,
             )
         }
+
+        saveSnapshot()
     }
 
     fun selectOption(optionIndex: Int) {
@@ -233,7 +289,6 @@ class LearnViewModel(app: Application) : AndroidViewModel(app) {
             remembered = if (correct) current.remembered + 1 else current.remembered,
             notRemembered = if (!correct) current.notRemembered + 1 else current.notRemembered,
         )
-        saveSnapshot()
 
         // 写入 progress
         viewModelScope.launch {
@@ -247,29 +302,54 @@ class LearnViewModel(app: Application) : AndroidViewModel(app) {
 
         // Learn 队列模式下驱动队列
         if (current.isLearnMode) {
-            learnQueue?.handleAnswer(question.id, correct)
-            // 答题后立即更新当前题的 streak 显示
+            val newPages = learnQueue?.handleAnswer(question.id, correct) ?: emptyList()
+            val updatedQuestions = if (newPages.isNotEmpty()) current.questions + newPages else current.questions
             val queue = learnQueue ?: return
             _state.value = _state.value.copy(
+                questions = updatedQuestions,
                 streakForCurrent = queue.getStreak(question.id),
                 masteredInSession = queue.masteredCount,
                 currentStreakMap = queue.getAllStreaks(),
+                totalInSession = queue.totalQuestionCount,
             )
         }
+
+        saveSnapshot()
+    }
+
+    fun markAsFamiliar() {
+        val current = _state.value
+        if (!current.isLearnMode || learnQueue == null) return
+
+        val questionId = current.questions.getOrNull(current.currentIndex)?.question?.id ?: return
+
+        val newPages = learnQueue?.markAsMastered(questionId) ?: emptyList()
+        val updatedQuestions = if (newPages.isNotEmpty()) current.questions + newPages else current.questions
+        val queue = learnQueue ?: return
+
+        _state.value = _state.value.copy(
+            questions = updatedQuestions,
+            streakForCurrent = queue.getStreak(questionId),
+            masteredInSession = queue.masteredCount,
+            currentStreakMap = queue.getAllStreaks(),
+            totalInSession = queue.totalQuestionCount,
+        )
+
+        viewModelScope.launch {
+            repository.recordAnswer(questionId, true)
+            repository.recordNewLearned()
+        }
+
+        saveSnapshot()
     }
 
     fun goToNext() {
         val current = _state.value
 
-        // Learn 队列模式：消费当前题目，刷新展示队列
+        // Learn 队列模式：移到下一题，追加新的复习页
         if (current.isLearnMode && learnQueue != null) {
-            val questionId = current.questions.getOrNull(current.currentIndex)?.question?.id
-            if (questionId != null) {
-                learnQueue!!.consumeCurrent()
-            }
-
-            // 检查队列是否为空（所有题掌握）
-            if (learnQueue!!.isEmpty) {
+            // 检查是否全部掌握
+            if (learnQueue!!.isComplete) {
                 viewModelScope.launch {
                     progressStore.clearSessionSnapshot("LEARN")
                 }
@@ -277,17 +357,26 @@ class LearnViewModel(app: Application) : AndroidViewModel(app) {
                 return
             }
 
-            // 重建 questions 列表
-            val newItems = learnQueue!!.items()
-            _state.value = _state.value.copy(
-                questions = newItems.map { it.question },
-                currentIndex = 0,
-                answeredMap = emptyMap(),
-                appearanceCount = newItems.firstOrNull()?.appearance ?: 1,
-                streakForCurrent = learnQueue!!.getStreak(newItems.firstOrNull()?.question?.question?.id ?: ""),
-                masteredInSession = learnQueue!!.masteredCount,
-                currentStreakMap = learnQueue!!.getAllStreaks(),
-            )
+            val nextIndex = current.currentIndex + 1
+            if (nextIndex >= current.questions.size) {
+                // 到达末尾但未全部掌握，回到开头继续循环
+                _state.value = _state.value.copy(
+                    currentIndex = 0,
+                    workingIndex = 0,
+                    answeredMap = emptyMap(),
+                    masteredInSession = learnQueue!!.masteredCount,
+                    currentStreakMap = learnQueue!!.getAllStreaks(),
+                )
+            } else {
+                val nextQuestionId = current.questions.getOrNull(nextIndex)?.question?.id ?: ""
+                _state.value = _state.value.copy(
+                    currentIndex = nextIndex,
+                    workingIndex = nextIndex,
+                    streakForCurrent = learnQueue!!.getStreak(nextQuestionId),
+                    masteredInSession = learnQueue!!.masteredCount,
+                    currentStreakMap = learnQueue!!.getAllStreaks(),
+                )
+            }
             saveSnapshot()
             return
         }
@@ -308,7 +397,15 @@ class LearnViewModel(app: Application) : AndroidViewModel(app) {
     fun goToQuestion(index: Int) {
         val current = _state.value
         if (index in current.questions.indices) {
-            _state.value = current.copy(currentIndex = index)
+            if (current.isLearnMode) {
+                val questionId = current.questions.getOrNull(index)?.question?.id ?: ""
+                _state.value = current.copy(
+                    currentIndex = index,
+                    streakForCurrent = learnQueue?.getStreak(questionId) ?: 0,
+                )
+            } else {
+                _state.value = current.copy(currentIndex = index)
+            }
         }
     }
 
@@ -316,18 +413,24 @@ class LearnViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(isSessionComplete = false)
     }
 
-    /** 切换当前题目的收藏状态 */
+    /** 保存当前 session 快照（含队列状态） */
     private fun saveSnapshot() {
         val current = _state.value
         if (current.questions.isEmpty()) return
 
         viewModelScope.launch {
+            val queueJson = if (current.isLearnMode) {
+                learnQueue?.toSnapshot()?.let { json.encodeToString(it) }
+            } else null
+
             val snapshot = LearnSessionSnapshot(
                 questionIds = current.questions.map { it.question.id },
                 currentIndex = current.currentIndex,
                 answeredMapJson = json.encodeToString(current.answeredMap),
                 remembered = current.remembered,
                 notRemembered = current.notRemembered,
+                workingIndex = if (current.isLearnMode) current.workingIndex else 0,
+                queueSnapshotJson = queueJson,
             )
             progressStore.saveSessionSnapshot(current.currentTab.name, snapshot)
         }

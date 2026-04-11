@@ -84,11 +84,7 @@ fun AppNavigation() {
                 onBack = { navController.popBackStack() },
             )
         }
-        composable("favorites") {
-            FavoritesScreen(
-                onBack = { navController.popBackStack() },
-            )
-        }
+
         composable("exam") {
             ExamScreen(
                 onBack = { navController.popBackStack() },
@@ -136,7 +132,7 @@ private fun MainScreen(navController: NavHostController) {
                         selectedIconColor = Color(0xFFEF4444),
                         selectedTextColor = Color(0xFFEF4444),
                         unselectedIconColor = Color(0xFF9CA3AF),
-                        unselectedTextColor = Color(0xFF9CA3AF),
+                        unselectedTextColor = Color(0xFF9CA3AF), 
                     ),
                 )
             }
@@ -144,7 +140,7 @@ private fun MainScreen(navController: NavHostController) {
     ) { paddingValues ->
         when (selectedTab) {
             0 -> HomePage(navController = navController, modifier = Modifier.padding(paddingValues))
-            1 -> navController.navigate("favorites")
+            1 -> FavoritesPage(navController = navController, modifier = Modifier.padding(paddingValues))
         }
     }
 }
